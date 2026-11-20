@@ -1,7 +1,7 @@
 # Progress
 
-Updated: 2026-11-20. Branch: `cap-model-integration` (from `real-world-test`), **not yet
-committed**. Nothing pushed.
+Updated: 2026-11-20. Branch: `cap-model-integration` (from `real-world-test`), committed
+(b5ea0a9, 17e89ef) and pushed to `origin/cap-model-integration`. No pull request yet.
 
 ## Done
 
@@ -251,8 +251,8 @@ What was built:
 
 ## Next
 
-- Review the `cap-model-integration` diff, then commit (assets included, R1) when the user
-  asks.
+- Open a pull request from `cap-model-integration` into `real-world-test` when the team has
+  reviewed it (the branch includes the models, R1).
 - In WSL/Ubuntu + ROS Humble:
   - install `rig/requirements-rig.txt` in a `--system-site-packages` venv
   - run the full suite, including `test_run_rig.py` and `test_rig_bridge_ros.py`
