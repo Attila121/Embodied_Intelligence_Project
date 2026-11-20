@@ -15,10 +15,24 @@ def owner_in_robot(robot, owner, heading_offset=0.0):
 
 @dataclass(frozen=True)
 class RigGeometry:
+    """Coordinate contract (docs/RIG_BRIDGE.md).
+
+    Both publishers map their clicked corners onto the SAME measured rectangle
+    plane_width_m x plane_height_m (run_rig.sh passes one value to all three
+    processes), each in its native orientation:
+      robot publisher: origin A, x right, y up   -> room frame unchanged
+      human publisher: origin D, x right, y down -> room (x, H - y), heading reflected
+    Publishers apply no offset and reject nothing for being out of bounds. The bridge
+    applies the single optional measured correction human_offset_*_m (room frame,
+    default 0) and then the one field check.
+    """
+
     plane_width_m: float = 3.60
     plane_height_m: float = 2.25
     field_margin_m: float = 0.10
     robot_heading_offset_rad: float = 0.0
+    human_offset_x_m: float = 0.0
+    human_offset_y_m: float = 0.0
     robot_marker_height_m: float = 0.0
     robot_camera_height_m: float = 0.0
     robot_camera_foot_x_m: float = 0.0
@@ -46,9 +60,6 @@ class RigGeometry:
         if not all(math.isfinite(v) for v in pose):
             return None
         x, y, theta = pose
-        sx, sy = self.plane_width_m / 3.60, self.plane_height_m / 2.25
-        x, y = sx*x, sy*y
-        theta = math.atan2(sy*math.sin(theta), sx*math.cos(theta))
         if self.robot_marker_height_m > 0:
             factor = 1.0 - self.robot_marker_height_m / self.robot_camera_height_m
             fx, fy = self.robot_camera_foot_x_m, self.robot_camera_foot_y_m
@@ -60,9 +71,9 @@ class RigGeometry:
         if not all(math.isfinite(v) for v in pose):
             return None
         x, y, theta = pose
-        sx, sy = self.plane_width_m / 3.60, self.plane_height_m / 2.10
-        result = (sx*x, self.plane_height_m - sy*y,
-                  math.atan2(-sy*math.sin(theta), sx*math.cos(theta)))
+        result = (x + self.human_offset_x_m,
+                  self.plane_height_m - y + self.human_offset_y_m,
+                  math.atan2(-math.sin(theta), math.cos(theta)))
         return result if self._in_field(result) else None
 
 

@@ -176,5 +176,173 @@ class RunChecksTests(unittest.TestCase):
             self.assertEqual(check.main(argv), 1)
 
 
+class ManifestTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+
+    def write(self, files):
+        import json
+        (self.root / "manifest.json").write_text(json.dumps({"files": files}))
+        return self.root / "manifest.json"
+
+    def test_matching_hash_passes_changed_file_fails(self):
+        (self.root / "a.pt").write_bytes(b"model")
+        good = check.sha256_file(self.root / "a.pt")
+        self.assertTrue(check.passed(check.check_manifest(self.write({"a.pt": {"sha256": good}}))))
+        (self.root / "a.pt").write_bytes(b"other")
+        results = check.check_manifest(self.write({"a.pt": {"sha256": good}}))
+        self.assertFalse(check.passed(results))
+        self.assertIn("differs", results[0].detail)
+
+    def test_missing_required_fails_missing_optional_is_skipped(self):
+        results = check.check_manifest(self.write({"x.pt": {"sha256": "0"},
+                                                   "t.pt": {"sha256": "0", "optional": True}}))
+        by = {r.label: r for r in results}
+        self.assertFalse(by["manifest x.pt"].ok)
+        self.assertTrue(by["manifest t.pt"].ok and by["manifest t.pt"].skipped)
+
+    def test_unreadable_manifest_fails(self):
+        self.assertFalse(check.passed(check.check_manifest(self.root / "nope.json")))
+
+    def test_repository_manifest_matches_tracked_assets(self):
+        """The committed rig/assets must match rig/assets/manifest.json exactly."""
+        manifest = Path(__file__).resolve().parents[1] / "rig" / "assets" / "manifest.json"
+        results = check.check_manifest(manifest)
+        self.assertTrue(check.passed(results), [r for r in results if not r.ok])
+        self.assertEqual(sum(1 for r in results if not r.skipped), 8)
+
+
+@unittest.skipIf(np is None, "numpy required")
+class IntrinsicsTests(unittest.TestCase):
+    K = [[1000.0, 0, 950], [0, 1000.0, 600], [0, 0, 1]]
+    INFO = {"width": 1900, "height": 1200, "roi_offset_x": 0, "roi_offset_y": 0,
+            "sensor_width": 1920, "sensor_height": 1200}
+
+    def test_same_size_unchanged(self):
+        out = check.resolve_intrinsics(self.K, self.INFO, 1900, 1200)
+        self.assertEqual(out.tolist(), np.array(self.K).tolist())
+
+    def test_unknown_offset_size_mismatch_refused_in_strict_mode(self):
+        with self.assertRaisesRegex(ValueError, "CALIB_MODE"):
+            check.resolve_intrinsics(self.K, self.INFO, 1920, 1200)
+
+    def test_full_sensor_frame_at_known_offset_reuses_intrinsics(self):
+        """Basler Width/Height crop the sensor: 1920x1200 at offset 0 = same pixel grid."""
+        out = check.resolve_intrinsics(self.K, self.INFO, 1920, 1200, frame_offset=(0, 0))
+        self.assertEqual(out.tolist(), np.array(self.K).tolist())
+        self.assertEqual(check.resolve_intrinsics(self.K, self.INFO, 1920, 1200, "crop").tolist(),
+                         np.array(self.K).tolist())
+
+    def test_crop_at_an_offset_shifts_the_principal_point(self):
+        out = check.resolve_intrinsics(self.K, self.INFO, 1280, 720, frame_offset=(100, 40))
+        self.assertEqual(out[0].tolist(), [1000.0, 0.0, 850.0])
+        self.assertEqual(out[1].tolist(), [0.0, 1000.0, 560.0])
+
+    def test_crop_outside_the_sensor_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "sensor"):
+            check.resolve_intrinsics(self.K, self.INFO, 1920, 1200, frame_offset=(8, 0))
+
+    def test_scale_mode_rescales_resized_frames(self):
+        out = check.resolve_intrinsics(self.K, self.INFO, 950, 600, "scale")
+        self.assertEqual(out[0].tolist(), [500.0, 0.0, 475.0])
+        self.assertEqual(out[1].tolist(), [0.0, 500.0, 300.0])
+        with self.assertRaisesRegex(ValueError, "ROI"):
+            check.resolve_intrinsics(self.K, dict(self.INFO, roi_offset_x=8), 950, 600, "scale")
+        with self.assertRaisesRegex(ValueError, "CALIB_MODE"):
+            check.resolve_intrinsics(self.K, self.INFO, 950, 600, "bogus")
+
+    def test_clip_roi_offset_from_recorder_meta(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            clip = Path(d) / "a.mp4"
+            self.assertIsNone(check.clip_roi_offset(clip))
+            clip.with_suffix(".meta.json").write_text(json.dumps({"roi_offset_x": 8, "roi_offset_y": 4}))
+            self.assertEqual(check.clip_roi_offset(clip), (8, 4))
+
+    def test_without_info_unchanged(self):
+        self.assertEqual(check.resolve_intrinsics(self.K, None, 10, 10).tolist(), np.array(self.K).tolist())
+
+    def test_calibration_info_is_reported_and_validated(self):
+        import json
+        with tempfile.TemporaryDirectory() as d:
+            directory = make_calibration(Path(d) / "c")
+            (directory / "calibration.json").write_text(json.dumps(
+                {"camera_serial": "1", "width": 1900, "height": 1200, "provisional": True}))
+            result = check.check_calibration("cal", directory)
+            self.assertTrue(result.ok)
+            self.assertIn("PROVISIONAL", result.detail)
+            (directory / "calibration.json").write_text(json.dumps({"width": "x"}))
+            self.assertFalse(check.check_calibration("cal", directory).ok)
+
+
+class SourceModeTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.ok = lambda module: check.Result(f"python module {module}", True, True, "importable")
+
+    def args(self, **overrides):
+        values = dict(
+            human_pose=str(self.root / "o/pose.pt"), human_cap=str(self.root / "o/cap.pt"),
+            human_calib=str(self.root / "o/hcal"), robot_model=str(self.root / "o/robot.pt"),
+            robot_toy="", robot_calib=str(self.root / "o/rcal"),
+            human_serial="", robot_serial="", skip_hardware=False,
+            human_source="camera", robot_source="camera", human_video="", robot_video="", manifest="")
+        values.update(overrides)
+        return argparse.Namespace(**values)
+
+    def test_disabled_human_checks_nothing_for_it(self):
+        imported = []
+        importer = lambda m: (imported.append(m), self.ok(m))[1]
+        results = check.run_checks(self.args(human_source="disabled", robot_source="video",
+                                             robot_video=str(self.root / "missing.mp4")),
+                                   lambda: [], importer)
+        labels = {r.label for r in results}
+        self.assertNotIn("human pose model", labels)
+        self.assertIn("robot video", labels)
+        self.assertNotIn("pypylon", imported)  # no camera source: no pypylon needed
+        self.assertFalse(check.passed(results))  # the robot clip is missing
+
+    def test_single_camera_needs_only_its_serial(self):
+        results = check.run_checks(self.args(human_source="disabled", robot_serial="B"),
+                                   lambda: ["B"], self.ok)
+        self.assertTrue(next(r for r in results if r.label == "robot camera").ok)
+        results = check.run_checks(self.args(human_source="disabled"), lambda: ["B"], self.ok)
+        self.assertFalse(next(r for r in results if r.label == "robot camera").ok)
+
+    def test_both_disabled_needs_no_ultralytics(self):
+        imported = []
+        importer = lambda m: (imported.append(m), self.ok(m))[1]
+        results = check.run_checks(self.args(human_source="disabled", robot_source="disabled"),
+                                   lambda: [], importer)
+        self.assertEqual(imported, [])
+        self.assertTrue(check.passed(results))
+
+    def test_unknown_source_rejected(self):
+        self.assertFalse(check.passed(check.run_checks(self.args(human_source="webcam"))))
+
+    @unittest.skipIf(np is None, "numpy required")
+    def test_video_size_must_match_calibration(self):
+        try:
+            import cv2
+        except ImportError:
+            self.skipTest("OpenCV required")
+        import json
+        calib = make_calibration(self.root / "rcal")
+        (calib / "calibration.json").write_text(json.dumps({"width": 1900, "height": 1200}))
+        clip = str(self.root / "clip.avi")
+        writer = cv2.VideoWriter(clip, cv2.VideoWriter_fourcc(*"MJPG"), 10.0, (64, 48))
+        writer.write(np.zeros((48, 64, 3), np.uint8))
+        writer.release()
+        result = check.check_video("robot video", clip, str(calib))
+        self.assertFalse(result.ok)
+        self.assertIn("64x48", result.detail)
+        (calib / "calibration.json").write_text(json.dumps({"width": 64, "height": 48}))
+        self.assertTrue(check.check_video("robot video", clip, str(calib)).ok)
+
+
 if __name__ == "__main__":
     unittest.main()

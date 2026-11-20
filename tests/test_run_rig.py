@@ -17,10 +17,14 @@ SCRIPT = ROOT / "scripts/run_rig.sh"
 
 FAKE_PYTHON = """#!/usr/bin/env bash
 case "$(basename "$1")" in
-  check_rig_assets.py) exit 0 ;;
+  check_rig_assets.py) echo "CHECKER $*"; exit 0 ;;
+  rig_capture.py) echo "100.250000"; exit 0 ;;
   *) echo "CHILD $(basename "$1") CAMERA_SERIAL=$CAMERA_SERIAL CALIB_DIR=$CALIB_DIR" \\
           "POSE_MODEL=${POSE_MODEL:-} CAP_MODEL=${CAP_MODEL:-} ROBOT_MODEL=${ROBOT_MODEL:-}" \\
-          "TOY_MODEL=${TOY_MODEL:-} DOMAIN=$ROS_DOMAIN_ID LOCAL=$ROS_LOCALHOST_ONLY"
+          "TOY_MODEL=${TOY_MODEL:-} DOMAIN=$ROS_DOMAIN_ID LOCAL=$ROS_LOCALHOST_ONLY" \\
+          "SOURCE=$SOURCE VIDEO_FILE=$VIDEO_FILE CORNERS_FILE=$CORNERS_FILE" \\
+          "PLANE=${PLANE_WIDTH_M}x${PLANE_HEIGHT_M} T0=${REPLAY_T0:-none} ORIGIN=${REPLAY_PAIR_START:-none}" \\
+          "TIMES=${FRAME_TIMES:-none}"
      exec sleep 300 ;;
 esac
 """
@@ -96,12 +100,94 @@ class RunRigTests(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("ROBOT_TOY_MODEL", output)
 
-    def test_check_with_empty_assets_fails_in_the_real_checker_and_lists_items(self):
-        code, output = self.run_rig("--check", extra_env={"RIG_PYTHON": sys.executable})
+    def test_check_with_missing_assets_fails_in_the_real_checker_and_lists_items(self):
+        missing = self.dir / "missing"
+        env_file = self.env_file(HUMAN_POSE_MODEL=missing / "p.pt", HUMAN_CAP_MODEL=missing / "c.pt",
+                                 ROBOT_MODEL=missing / "r.pt", ROBOT_CALIB_DIR=missing)
+        code, output = self.run_rig("--check", env_file=env_file, extra_env={"RIG_PYTHON": sys.executable})
         self.assertEqual(code, 1, output)
         for label in ("human pose model", "human cap model", "robot model", "robot calibration"):
-            self.assertIn(label, output)
+            self.assertRegex(output, rf"FAILED\s+{label}")
         self.assertNotIn("Checks passed", output)
+
+    def test_tracked_assets_pass_the_manifest_check(self):
+        code, output = self.run_rig("--check", extra_env={"RIG_PYTHON": sys.executable})
+        self.assertRegex(output, r"OK\s+manifest human/cap.pt: sha256 OK")
+        self.assertRegex(output, r"OK\s+human calibration")
+
+    def child_lines(self, env_file, count):
+        process = self.run_rig(env_file=env_file, start=True,
+                               extra_env={"RIG_PYTHON": str(self.dir / "fakepython")})
+        lines, deadline = [], time.monotonic() + 20
+        while time.monotonic() < deadline and sum(l.startswith("CHILD") for l in lines) < count:
+            line = process.stdout.readline()
+            if not line and process.poll() is not None:
+                break
+            lines.append(line)
+        return process, lines, [l for l in lines if l.startswith("CHILD")]
+
+    def stop(self, process):
+        os.kill(process.pid, signal.SIGTERM)
+        process.communicate(timeout=30)
+
+    def test_source_rules(self):
+        for overrides, text in (({"HUMAN_SOURCE": "webcam"}, "HUMAN_SOURCE"),
+                                ({"HUMAN_SOURCE": "disabled", "ROBOT_SOURCE": "disabled"}, "nothing to run"),
+                                ({"ROBOT_SOURCE": "video"}, "ROBOT_VIDEO_FILE"),
+                                ({"HUMAN_SOURCE": "disabled", "ROBOT_CAMERA_SERIAL": ""}, "ROBOT_CAMERA_SERIAL"),
+                                ({"RIG_PLANE_WIDTH_M": "wide"}, "RIG_PLANE_WIDTH_M"),
+                                ({"RIG_HUMAN_OFFSET_X_M": "x"}, "RIG_HUMAN_OFFSET_X_M")):
+            with self.subTest(overrides=overrides):
+                code, output = self.run_rig(env_file=self.env_file(**overrides))
+                self.assertEqual(code, 2, output)
+                self.assertIn(text, output)
+
+    def test_disabled_human_with_robot_video_starts_only_the_robot_and_bridge(self):
+        clip = self.dir / "robot.avi"
+        env_file = self.env_file(HUMAN_SOURCE="disabled", ROBOT_SOURCE="video", ROBOT_VIDEO_FILE=clip,
+                                 HUMAN_CAMERA_SERIAL="", ROBOT_CAMERA_SERIAL="",
+                                 RIG_PLANE_WIDTH_M="3.4", RIG_PLANE_HEIGHT_M="2.3")
+        process, lines, children = self.child_lines(env_file, 2)
+        self.assertEqual(len(children), 2, lines)
+        self.assertFalse(any("rig_human_publisher.py" in c for c in children))
+        robot = next(c for c in children if "rig_robot_publisher.py" in c)
+        self.assertIn(f"SOURCE=video VIDEO_FILE={clip}", robot)
+        self.assertIn("CORNERS_FILE=" + str(ROOT / "rig/corners/robot.json"), robot)
+        self.assertIn("PLANE=3.4x2.3 T0=none", robot)
+        checker = next(l for l in lines if l.startswith("CHECKER"))
+        self.assertIn("--human-source disabled --robot-source video", checker)
+        self.assertIn("--manifest " + str(ROOT / "rig/assets/manifest.json"), checker)
+        launch = next(c for c in children if c.startswith("CHILD ros2"))
+        self.assertIn("plane_width_m:=3.4 plane_height_m:=2.3", launch)
+        self.stop(process)
+
+    def test_paired_replay_needs_corners_and_sidecars_then_shares_t0(self):
+        human_clip, robot_clip = self.dir / "h.mp4", self.dir / "r.mp4"
+        hc, rc = self.dir / "hc.json", self.dir / "rc.json"
+        base = dict(HUMAN_SOURCE="video", ROBOT_SOURCE="video", HUMAN_VIDEO_FILE=human_clip,
+                    ROBOT_VIDEO_FILE=robot_clip, HUMAN_CORNERS_FILE=hc, ROBOT_CORNERS_FILE=rc,
+                    RIG_REPLAY_DELAY_S="5")
+        code, output = self.run_rig(env_file=self.env_file(**base))
+        self.assertEqual(code, 2)
+        self.assertIn("saved corners", output)
+        hc.write_text("{}")
+        rc.write_text("{}")
+        code, output = self.run_rig(env_file=self.env_file(**base))
+        self.assertEqual(code, 2)
+        self.assertIn("sidecars", output)
+        code, output = self.run_rig(env_file=self.env_file(**base, HUMAN_VIDEO_LOOP="1"))
+        self.assertIn("cannot loop", output)
+        for clip in (human_clip, robot_clip):
+            clip.with_suffix(".frames.csv").write_text("index,host_time\n0,100.25\n")
+        process, lines, children = self.child_lines(self.env_file(**base), 3)
+        publishers = [c for c in children if "publisher.py" in c]
+        self.assertEqual(len(publishers), 2, lines)
+        t0s = {c.split("T0=")[1].split()[0] for c in publishers}
+        self.assertEqual(len(t0s), 1)
+        self.assertNotEqual(t0s, {"none"})
+        self.assertTrue(all("ORIGIN=100.250000" in c for c in publishers))
+        self.assertTrue(any("TIMES=" + str(human_clip.with_suffix(".frames.csv")) in c for c in publishers))
+        self.stop(process)
 
     def test_checker_receives_the_override_paths(self):
         pt = self.dir / "custom_cap.pt"

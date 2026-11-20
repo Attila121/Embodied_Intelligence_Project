@@ -1,0 +1,11 @@
+{
+  "camera_serial": "",
+  "width": 1900,
+  "height": 1200,
+  "roi_offset_x": 0,
+  "roi_offset_y": 0,
+  "sensor_width": 1920,
+  "sensor_height": 1200,
+  "provisional": true,
+  "provenance": "PROVISIONAL: byte-identical copy of the human camera's pair (camera 40399455). No independent robot-camera calibration was supplied. Recalibrate the robot camera in class and replace both .npy files, this file and the manifest hashes. Sensor 1920x1200 (Basler a2A1920-160ucBAS, from the sample frame's file name). Width/Height on this camera crop the sensor, so frames of another size at a known offset reuse these intrinsics (check_rig_assets.resolve_intrinsics)."
+}

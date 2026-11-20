@@ -117,7 +117,7 @@ class DetectorTests(unittest.TestCase):
 
     def setUp(self):
         pixels = np.array([[0, 480], [640, 480], [640, 0], [0, 0]], dtype=np.float32)  # BL BR TR TL
-        self.H, _ = cv2.findHomography(pixels, np.array(robot.ROI_REAL_CM, dtype=np.float32))
+        self.H = robot.rig_plane.plane_homography("robot", pixels, 3.60, 2.25)
 
     def frame(self, green=None, red=None):
         image = np.zeros((480, 640, 3), np.uint8)

@@ -20,3 +20,16 @@ rig/assets/**
 !rig/assets/README.md
 !rig/assets/*/
 !rig/assets/*/.gitkeep
+# Tracked rig assets (R1: a fresh clone must be complete). Exact files only.
+!rig/assets/manifest.json
+!rig/assets/*/calibration.json
+!rig/assets/human/pose.pt
+!rig/assets/human/cap.pt
+!rig/assets/human/camera_matrix.npy
+!rig/assets/human/distortion_coefficients.npy
+!rig/assets/robot/robot.pt
+!rig/assets/robot/toy.pt
+!rig/assets/robot/camera_matrix.npy
+!rig/assets/robot/distortion_coefficients.npy
+# Corners saved by the publishers are per session and per rig; keep them local.
+rig/corners/

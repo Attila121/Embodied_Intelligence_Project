@@ -22,7 +22,8 @@ def projected_marker(marker_id=23, translation=(0., 0., 1.5),
                        [half, -half, 0], [-half, -half, 0]], np.float64)
     corners, _ = cv2.projectPoints(points, np.array(rotation, np.float64),
                                    np.array(translation, np.float64), K, np.zeros(5))
-    image = cv2.aruco.drawMarker(dictionary(), marker_id, 600)
+    draw = getattr(cv2.aruco, "generateImageMarker", None) or cv2.aruco.drawMarker  # OpenCV >= 4.7 renamed it
+    image = draw(dictionary(), marker_id, 600)
     homography = cv2.getPerspectiveTransform(
         np.array([[0, 0], [599, 0], [599, 599], [0, 599]], np.float32),
         corners.reshape(4, 2).astype(np.float32))

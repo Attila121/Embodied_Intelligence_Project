@@ -1,0 +1,54 @@
+{
+  "description": "Tracked rig assets copied from Haichen's cap_detection package on 2026-11-20. Paths are relative to rig/assets/. 'source' is relative to the Embodied_Intelligence course folder and is provenance only; nothing reads it.",
+  "files": {
+    "human/pose.pt": {
+      "sha256": "1060bda4a27012060eca246f9b2adeea22eabb045a1e58f8d229be29b7ebc2ba",
+      "bytes": 20373161,
+      "source": "cap_detection/cap_detection/yolo11s-pose.pt",
+      "kind": "model", "task": "pose", "names": ["person"], "ultralytics_saved_with": "8.2.100",
+      "note": "Stock Ultralytics COCO pose model. The copy in cap_Detection/src/basler_yolo_node/ is truncated (18 MiB, invalid zip) and must not be used."
+    },
+    "human/cap.pt": {
+      "sha256": "d8589ec881706917c605bf3db71b87829bdef5b840b420580d4a76802fdf1a95",
+      "bytes": 19182810,
+      "source": "cap_detection/cap_detection/best.pt",
+      "kind": "model", "task": "detect", "names": ["Cap"], "ultralytics_saved_with": "8.3.40",
+      "note": "YOLO11s fine-tuned on the Roboflow 'Cap-1' dataset (Colab)."
+    },
+    "robot/robot.pt": {
+      "sha256": "ac4261a16dedb737ae0787f9e1b6fcefda062433d31a2531820d64bc959fda2e",
+      "bytes": 5813251,
+      "source": "cap_detection/cap_detection/cap_Detection/my_robot_pkg_/models/robot_test.pt",
+      "kind": "model", "task": "obb", "names": ["robot"], "ultralytics_saved_with": "8.3.204",
+      "note": "YOLO11n-OBB trained on dataset_Orient_r (Colab)."
+    },
+    "robot/toy.pt": {
+      "sha256": "bb0c5ca6f317abcbf1fecb916aed4b7614d51b6e5fb646e6bd4e7b72968b013b",
+      "bytes": 5657923,
+      "source": "cap_detection/cap_detection/cap_Detection/my_robot_pkg_/models/best (4).pt",
+      "kind": "model", "task": "obb", "names": ["toy"], "ultralytics_saved_with": "8.3.203",
+      "optional": true,
+      "note": "YOLO11n-OBB trained on dataset_T (Colab). Not used for following."
+    },
+    "human/camera_matrix.npy": {
+      "sha256": "dcadb413cb844b5572a367b15125ef355eb5091a33243045efcf49eb5ae0cc5a",
+      "bytes": 200, "kind": "calibration",
+      "source": "cap_detection/cap_detection/cap_Detection/src/basler_yolo_node/camera_matrix.npy"
+    },
+    "human/distortion_coefficients.npy": {
+      "sha256": "0e762cb3a5df8cec736656461b6d0c5b7417414777f0f66c2c2ab10b0274eb21",
+      "bytes": 168, "kind": "calibration",
+      "source": "cap_detection/cap_detection/cap_Detection/src/basler_yolo_node/distortion_coefficients.npy"
+    },
+    "robot/camera_matrix.npy": {
+      "sha256": "dcadb413cb844b5572a367b15125ef355eb5091a33243045efcf49eb5ae0cc5a",
+      "bytes": 200, "kind": "calibration",
+      "source": "cap_detection/cap_detection/cap_Detection/my_robot_pkg_/media/camera_matrix.npy"
+    },
+    "robot/distortion_coefficients.npy": {
+      "sha256": "0e762cb3a5df8cec736656461b6d0c5b7417414777f0f66c2c2ab10b0274eb21",
+      "bytes": 168, "kind": "calibration",
+      "source": "cap_detection/cap_detection/cap_Detection/my_robot_pkg_/media/distortion_coefficients.npy"
+    }
+  }
+}
