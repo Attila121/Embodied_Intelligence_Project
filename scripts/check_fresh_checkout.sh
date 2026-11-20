@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fresh-checkout acceptance: does the repository alone run the rig checks and tests?
 #
-#   bash scripts/check_fresh_checkout.sh            # clone HEAD (what is committed)
+#   bash scripts/check_fresh_checkout.sh            # the committed tree of HEAD
 #   bash scripts/check_fresh_checkout.sh --worktree # what WOULD be committed: tracked +
 #                                                   # untracked-but-not-ignored files
 #
@@ -22,7 +22,11 @@ case "${1:-}" in
   *) printf 'Usage: bash scripts/check_fresh_checkout.sh [--worktree]\n' >&2; exit 2 ;;
 esac
 python="${RIG_PYTHON:-python3}"
-git_() { git -c safe.directory='*' -C "$ROOT" "$@"; }
+# safe.directory for this script's git calls AND the helper processes they start (a local
+# clone runs upload-pack separately, which ignores `-c`); the repository may be owned by
+# another local user. This affects only processes started by this script.
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0='*'
+git_() { git -C "$ROOT" "$@"; }
 
 # A worktree created by Windows Git stores "gitdir: C:/..." in .git, which Git in WSL
 # cannot follow. Translate that path and point Git at it explicitly.
@@ -45,11 +49,12 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 copy="$tmp/repo"
 if [[ "$mode" == clone ]]; then
-  # Clone the current branch from the shared repository (works for worktrees too).
-  common="$(git_ rev-parse --path-format=absolute --git-common-dir)"
-  branch="$(git_ rev-parse --abbrev-ref HEAD)"
-  (unset GIT_DIR GIT_WORK_TREE; git -c safe.directory='*' clone --quiet --branch "$branch" "$common" "$copy")
-  printf '== Fresh clone of %s at %s\n' "$branch" "$(git_ rev-parse --short HEAD)"
+  # Exactly the committed tree of HEAD, as a fresh clone would check it out. (git archive
+  # runs in one process; a local `git clone` starts helpers that refuse a repository
+  # owned by another local user even with safe.directory set.)
+  mkdir -p "$copy"
+  git_ archive --format=tar HEAD | tar -xf - -C "$copy"
+  printf '== Committed tree of %s at %s\n' "$(git_ rev-parse --abbrev-ref HEAD)" "$(git_ rev-parse --short HEAD)"
 else
   mkdir -p "$copy"
   git_ ls-files -z --cached --others --exclude-standard \
