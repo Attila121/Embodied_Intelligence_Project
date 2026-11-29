@@ -58,6 +58,27 @@ following flicker. Both publishers log their measured rates every 5 s and the ro
 publisher warns below 4 processed frames/s. Cover the robot's stickers: `/robot_position`
 must stop and `/owner/visible` must go false within about a second.
 
+## Five-person camera preview
+
+`scripts/camera_detection_preview.py` tests person poses and visible-cap association
+without publishing ROS messages or recording video. It retains up to 30 detections;
+the original human publisher above still trims its results to two people.
+
+With the camera attached to WSL, the inference environment active, and the real
+models in `rig/assets/human/`:
+
+```bash
+python scripts/camera_detection_preview.py --expected-people 5
+```
+
+Use `--pose-only` for an explicit people-only check. The combined preview requires
+`pose.pt` and `cap.pt`; it never substitutes a different detector for missing cap
+weights. Green labels show a current-frame owner candidate when a cap matches one
+person's head region unambiguously. Missing caps, overlapping ambiguous matches,
+or caps on multiple people leave the owner unknown. It does not maintain identity
+through cap removal. Press Q or Esc to close the preview before opening the camera
+in another application.
+
 ## What differs from Haichen's originals
 
 The detection, drawing, homographies and published values are unchanged. The originals
