@@ -1,7 +1,6 @@
 # Progress
 
-Updated: 2026-11-29. Branch `cap-model-integration`, pushed up to c625941; 2305c15 (the
-2026-11-23 camera fixes) and the merge are local only. The
+Updated: 2026-11-29. Branch `cap-model-integration`, pushed to GitHub (merge c8b7819). The
 real-robot work (tested from a copy of `d64fcb8` in `../Embodied_Intelligence_Project_tested/EI`)
 was merged in from branch `real-robot-test`. The two-camera rig (owner_identity, rig_plane,
 rig_record) and the single-camera follower now live side by side; they share the models.
@@ -37,7 +36,7 @@ Details:
 3. Run the camera preview on the laptop with
    `--floor-calibration rig/assets/human/floor.json --publish-steering` (`.venv-rig`).
 4. Check forward following and the stop when the wearer leaves the view.
-5. Push `cap-model-integration` and open the PR into `real-world-test` after team review.
+5. Open the PR from `cap-model-integration` into `real-world-test` after team review.
    From now on work in this repository, not in the `_tested` copy.
 
 ## Open issues
