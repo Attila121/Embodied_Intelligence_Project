@@ -1,95 +1,53 @@
 # Progress
 
-Updated: 2026-11-23. Branch: `cap-model-integration` (from `real-world-test`), pushed up to
-17e89ef. No pull request yet. Uncommitted: `rig/assets/human/calibration.json`,
-`scripts/rig_human_publisher.py` (see below). Earlier detail is in the git history.
+Updated: 2026-11-29. Branch `cap-model-integration`, pushed up to c625941; 2305c15 (the
+2026-11-23 camera fixes) and the merge are local only. The
+real-robot work (tested from a copy of `d64fcb8` in `../Embodied_Intelligence_Project_tested/EI`)
+was merged in from branch `real-robot-test`. The two-camera rig (owner_identity, rig_plane,
+rig_record) and the single-camera follower now live side by side; they share the models.
+
+Details:
+
+- [progress/2026-11-29-relaxed-follower.md](progress/2026-11-29-relaxed-follower.md): constraints removed today.
+- [progress/2026-11-26-real-robot.md](progress/2026-11-26-real-robot.md): full log of the floor tests.
+- [progress/2026-11-23-before-robot.md](progress/2026-11-23-before-robot.md): earlier state and older open items.
+- Test-day summary: [docs/REAL_ROBOT_TEST_2026-11-26.md](docs/REAL_ROBOT_TEST_2026-11-26.md).
 
 ## Done
 
-- **Simulation:** `follow-demo` (with/without `--obstacles`), LiDAR guard, reactive
-  avoidance, exploration with slam_toolbox + Nav2 + explore_lite. Verified headless in WSL.
-- **Rig (cap model + robot detector):** models and calibrations tracked in `rig/assets/`
-  (manifest SHA-256), `owner_identity.py` (time-based hysteresis, R2 cap removal),
-  coordinate contract (`rig_plane.py`, bridge does the one field check, human heading fixed),
-  camera/video/disabled sources, saved corners with order check, recorder with skew check,
-  `run_rig.sh` launcher (local dry run, never drives). Docs: `docs/GUIDE.md`, `rig/README.md`.
-- **2026-11-23, live human camera (one camera only):**
-  - usbipd-win 5.3.0 shares camera 40399455 with WSL; udev rule
-    `/etc/udev/rules.d/69-basler-cameras.rules` (vendor 2676, plugdev). The camera needs a
-    USB 3.0 link (refuses USB 2.0); then 154 fps grab.
-  - Fixes: `calibration.json` sensor size 1920x1200 -> 1936x1216 (as the camera reports);
-    human publisher now caps the camera at 10 fps (uncapped cost ~1 core). 113 rig tests pass.
-  - Live chain works; corners saved. 1.6 Hz before the fps fix, not re-measured since.
-  - `rig/rig.env`: human camera live, robot disabled, plane still the 3.60 x 2.25 m
-    placeholder. Clip corners kept as `rig/corners/human.clip.json.bak`.
-- **2026-11-23, real robot (nothing changed on it; it never moved):**
-  - Robot at 192.168.0.101 on Wi-Fi "Opera" (laptop now 192.168.0.103). SSH works from
-    Windows PowerShell (user `ubuntu`). Port 22 open.
-  - Robot: Ubuntu 22.04, ROS 2 Humble, `ROS_DOMAIN_ID=30`, `ROS_LOCALHOST_ONLY=0`, default
-    RMW (Fast DDS). **TurtleBot3 waffle_pi**, LDS-02 LiDAR (`ld08_driver`), OpenCR on
-    `/dev/ttyACM0`, LiDAR on `/dev/ttyUSB0`. Workspace `~/turtlebot3_ws` with
-    `turtlebot3`, `turtlebot3_manipulation`, `ld08_driver`.
-  - History: usually started with `turtlebot3_manipulation_bringup hardware.launch.py`
-    (base + arm), once `turtlebot3_bringup robot.launch.py`; teleop `teleop_keyboard`.
-  - Base-only bringup works (no arm):
-    `export TURTLEBOT3_MODEL=waffle_pi LDS_MODEL=LDS-02; ros2 launch turtlebot3_bringup robot.launch.py`.
-    OpenCR port opened, LDS-02 found, gyro calibrated, `diff_drive_controller` running
-    (differential drive, not mecanum). Wheels stayed still.
-  - Read-only checks with bringup running: `/cmd_vel` (Twist), `/odom`, `/imu`, `/tf`,
-    `/battery_state`; `/scan` 7.1 Hz steady, frame `base_scan`, full 360°
-    (0.005-6.27 rad), `range_min` 0.0 (LDS-02 likely reports no return as 0: relevant for
-    the guard); `/odom` at origin; TF `odom -> base_footprint` OK.
-  - Robot has no SLAM/Nav2 (only the `turtlebot3_manipulation_cartographer` config
-    package), 4 cores, 1.8 GB RAM. Decision: run SLAM on a laptop, not on the robot.
-- **2026-11-23, WSL bridged networking attempt (failed, fully undone):**
-  `New-VMSwitch` on the Realtek 8822CE Wi-Fi failed ("Adding ports ... object was not
-  found") and left a Windows "Network Bridge"; deleted by hand in ncpa.cpl. `.wslconfig`
-  is back to `memory=8GB`, `swap=2GB` only. WSL is on normal NAT again, pings the robot,
-  usbipd attach works. Only the laptop was affected (not the router or the robot).
+- **2026-11-26, on the robot:** laptop–robot ROS link (WSL mirrored networking),
+  teleop, Cartographer map, Basler camera, five-person detection, cap-wearer selection,
+  robot/sticker tracking, camera steering signal. The robot turned toward the wearer
+  (+21.5°) but never drove forward (front range 1.13 m < 1.3 m following distance).
+  The base controller then crashed (Dynamixel "no status packet", exit -11).
+- **2026-11-29, code only:** follower made standalone and much less strict. It reads
+  LiDAR only in front (so the arm's rear blind spot no longer matters), turns and
+  drives together, and defaults to 0.8 m following distance at 0.10 m/s and 0.6 rad/s.
+  One ankle or the box bottom is enough, and positions outside the taped rectangle are
+  allowed. Kept: stop on stale tracking/LiDAR, and a 0.35 m front stop (0 disables it).
+  Simulation guard restored to `d64fcb8`. 205 tests pass; ROS smoke test OK.
 
-## Next (one step at a time, wait for OK between steps)
+## Next
 
-1. Choose how a laptop gets ROS discovery with the robot (WSL NAT cannot):
-   a native Linux laptop or a Windows 11 PC (WSL mirrored mode) on "Opera" (preferred,
-   nothing changes on the robot), or a Zenoh bridge (`zenoh-bridge-ros2dds`) on the robot
-   and in WSL over one TCP link (needs the supervisor's OK: adds a file on the robot).
-2. Start bringup again (command above), then check that the laptop receives `/scan`.
-3. Supervised teleop (`teleop_keyboard`, low speed, wheels on the floor, someone on the
-   power switch): forward/back/rotate, odometry direction.
-4. Manual SLAM on the laptop with `use_sim_time:=false` (not the simulation launcher:
-   it forces localhost-only and sim time), drive slowly, save the map.
-5. Later: Nav2 + explore_lite on the real robot; the rig chain on the robot's network
-   (GUIDE.md C2/C3; `run_rig.sh` refuses domain 30).
+1. Fix the robot base: check the Dynamixel/OpenCR connection, restart bringup, confirm
+   fresh `/odom`, live `/scan` and a `/cmd_vel` subscriber. One step at a time.
+2. Copy only `scripts/camera_lidar_follower.py` to the robot (it no longer needs
+   `following_guard.py`). Dry run first (default output `/following/safe_cmd_vel`),
+   then remap to `/cmd_vel`. Tune live with `ros2 param set`.
+3. Run the camera preview on the laptop with
+   `--floor-calibration rig/assets/human/floor.json --publish-steering` (`.venv-rig`).
+4. Check forward following and the stop when the wearer leaves the view.
+5. Push `cap-model-integration` and open the PR into `real-world-test` after team review.
+   From now on work in this repository, not in the `_tested` copy.
 
-Also:
+## Open issues
 
-- Rig: report the human rate after the 10 fps fix (if < 4 Hz: `CAP_EVERY_N=4`,
-  `POSE_IMGSZ=416`); test owner acquisition with the red cap (only briefly seen so far);
-  measure the taped rectangle and set `RIG_PLANE_*` (corners must be clicked again then);
-  record a clip with the cap; commit the two uncommitted fixes.
-- Open a PR from `cap-model-integration` into `real-world-test` after team review.
-
-## Open decisions and limitations
-
-- **This laptop cannot do ROS discovery with the robot:** Windows 10 WSL2 NAT (no mirrored
-  mode), and a Hyper-V bridge on its Realtek Wi-Fi fails. Ping and SSH work.
-- **Robot type mismatch:** docs/ROBOT.md describes a modified four-wheel mecanum robot; the
-  robot found is a TurtleBot3 waffle_pi with differential drive (possibly with
-  OpenManipulator). Confirm with the supervisor, and whether the arm is mounted
-  (`hardware.launch.py` powers it).
-- The Basler camera dropped back to USB 2.0 (480M) after the WSL restart; re-seat the
-  cable before the next camera run.
-- Domain 30 is shared by the robot, the simulation and every default TurtleBot3: never run
-  the simulation while on the robot's network; others on domain 30 could publish `/cmd_vel`.
-- The WSL shell's `~/.bashrc` sets `ROS_DOMAIN_ID=1`; export the domain explicitly.
-- Human calibration: the ROI offset used by Haichen's calibration is not recorded (kept 0;
-  the camera was found at offset 8, 8). Robot-camera intrinsics are a provisional copy.
-- Still open: Haichen's 0.20 m offset (now a bridge parameter, default 0), measured W x H,
-  heading offset, the ±50 ms sync tolerance on the class laptop, Python 3.10 pins.
-- Accepted risk (R2): a track-ID swap after the cap is removed is not corrected.
-- Known test failure: the simulation ArUco tracker under OpenCV 4.10
-  (`test_distractor_marker_does_not_change_selected_owner`); not used by the rig.
-- Obstacle avoidance is reactive, 2-D, simulation-only. Pose2D streams have no capture
-  timestamps. Shell scripts must stay LF (`sed -i 's/\r$//' scripts/*.sh`).
-- Test fixture `tests/fixtures/robot_overhead_640x480.jpg` (bystander masked): confirm the
-  team is fine committing it.
+- The front LiDAR distance is "nearest object ahead", not the owner. Another person
+  or object ahead also stops the approach.
+- With nothing ahead on the LiDAR, the robot follows the camera at full speed.
+- Steering is a direction signal only: the floor rectangle is not measured
+  (`plane_width_m`/`plane_height_m` are null), and `steering_bias` is not validated.
+- Use the WSL distro `Ubuntu-22.04` for ROS; the default `Ubuntu` has no ROS Humble.
+- Domain 30 is shared with every default TurtleBot3; set `ROS_DOMAIN_ID=30` and
+  `ROS_LOCALHOST_ONLY=0` explicitly on both machines for the robot.
+- Older open items (calibration offsets, Python pins, ArUco test): see the 2026-11-23 file.

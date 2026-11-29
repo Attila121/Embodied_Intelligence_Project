@@ -31,5 +31,8 @@ rig/assets/**
 !rig/assets/robot/toy.pt
 !rig/assets/robot/camera_matrix.npy
 !rig/assets/robot/distortion_coefficients.npy
+# Single-camera floor corners from the 2026-11-26 robot test (re-saved by calibrate_floor.py,
+# so not in the manifest). tests/test_single_camera_geometry.py reads it.
+!rig/assets/human/floor.json
 # Corners saved by the publishers are per session and per rig; keep them local.
 rig/corners/

@@ -161,6 +161,27 @@ When the offset is unknown, `*_CALIB_MODE` decides:
 The robot pair is **provisional**: a copy of the human camera's calibration. Recalibrate
 it.
 
+## Five-person camera preview
+
+`scripts/camera_detection_preview.py` tests person poses and visible-cap association
+without publishing ROS messages or recording video. It retains up to 30 detections;
+the original human publisher above still trims its results to two people.
+
+With the camera attached to WSL, the inference environment active, and the real
+models in `rig/assets/human/`:
+
+```bash
+python scripts/camera_detection_preview.py --expected-people 5
+```
+
+Use `--pose-only` for an explicit people-only check. The combined preview requires
+`pose.pt` and `cap.pt`; it never substitutes a different detector for missing cap
+weights. Green labels show a current-frame owner candidate when a cap matches one
+person's head region unambiguously. Missing caps, overlapping ambiguous matches,
+or caps on multiple people leave the owner unknown. It does not maintain identity
+through cap removal. Press Q or Esc to close the preview before opening the camera
+in another application.
+
 ## What differs from Haichen's originals
 
 Detection models, thresholds, sticker logic, cap-to-head association and owner hysteresis
