@@ -280,6 +280,14 @@ def configure_camera(camera):
         camera.Height.SetValue(CAM_HEIGHT)
     except Exception as error:
         print(f"Resolution set warning: {error}", flush=True)
+    # Uncapped, this camera streams ~150 fps; with LatestImageOnly almost all of those
+    # frames are discarded, but transferring them (worst over usbipd in WSL) costs about a
+    # CPU core that inference needs. 10 fps, like the robot publisher and rig_record.py.
+    try:
+        camera.AcquisitionFrameRateEnable.SetValue(True)
+        camera.AcquisitionFrameRate.SetValue(10.0)
+    except Exception as error:
+        print(f"Frame rate set warning: {error}", flush=True)
 
 
 def first_frame(source, attempts=100):

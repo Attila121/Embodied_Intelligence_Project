@@ -4,8 +4,8 @@
   "height": 1200,
   "roi_offset_x": 0,
   "roi_offset_y": 0,
-  "sensor_width": 1920,
-  "sensor_height": 1200,
+  "sensor_width": 1936,
+  "sensor_height": 1216,
   "provisional": false,
-  "provenance": "Haichen's human-camera calibration (cap_Detection/src/basler_yolo_node). Serial from cap_pose_publisher_stable_identity.py and the 40399455 sample frame; resolution 1900x1200 is what that script sets, consistent with the principal point (938, 573). Not re-verified on the rig. Sensor 1920x1200 (Basler a2A1920-160ucBAS, from the sample frame's file name). Width/Height on this camera crop the sensor, so frames of another size at a known offset reuse these intrinsics (check_rig_assets.resolve_intrinsics)."
+  "provenance": "Haichen's human-camera calibration (cap_Detection/src/basler_yolo_node). Serial from cap_pose_publisher_stable_identity.py and the 40399455 sample frame; resolution 1900x1200 is what that script sets, consistent with the principal point (938, 573). Not re-verified on the rig. Sensor 1936x1216 (SensorWidth/SensorHeight/WidthMax/HeightMax read from camera 40399455 on 2026-11-23; the earlier 1920x1200 came from the model name). On 2026-11-23 the camera was found set to 1900x1200 at offset (8, 8); the offset used for the calibration is not recorded, so 0 is kept. Width/Height on this camera crop the sensor, so frames of another size at a known offset reuse these intrinsics (check_rig_assets.resolve_intrinsics)."
 }
