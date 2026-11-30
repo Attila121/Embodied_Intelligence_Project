@@ -4,7 +4,8 @@
 Unlike the original human publisher, this preview keeps more than two people.
 Owner selection is per frame and requires one unambiguous cap/person match.
 It does not maintain a person's identity when the cap is hidden or removed.
-Optional four-point robot tracking publishes steering and visibility only.
+Optional four-point robot tracking publishes steering, visibility and (with a
+measured floor rectangle) the owner distance only.
 """
 
 import argparse
@@ -86,6 +87,8 @@ def parse_args():
     parser.add_argument('--robot-model', type=Path, default=ROOT/'rig/assets/robot/robot.pt')
     parser.add_argument('--publish-steering', action='store_true')
     parser.add_argument('--reverse-heading', action='store_true', help='Red-to-green is robot forward')
+    parser.add_argument('--require-metric', action='store_true',
+                        help='Refuse to publish steering until the floor rectangle size is measured')
     parser.add_argument('--max-frame-age', type=float, default=1.0,
                         help='Seconds; older processed frames publish visible=false')
     args = parser.parse_args()
@@ -126,6 +129,13 @@ def main():
     if args.floor_calibration:
         from single_camera_geometry import CameraPlane
         plane = CameraPlane.load(args.floor_calibration)
+        if not plane.metric:
+            message = ('Floor rectangle size is not measured: steering uses normalized '
+                       'coordinates, not a real bearing. Measure A->B and A->D, then rerun '
+                       'calibrate_floor.py --width W --height H.')
+            if args.require_metric and args.publish_steering:
+                raise SystemExit(message)
+            print(f'WARNING: {message}', flush=True)
         robot_model = YOLO(str(args.robot_model))
         if robot_model.task != 'obb':
             raise ValueError('Robot model must be an oriented-box detector')
@@ -140,7 +150,7 @@ def main():
     camera = pylon.InstantCamera(factory.CreateDevice(devices[0]))
     running = True
     paused = False
-    node = visible_pub = error_pub = None
+    node = visible_pub = error_pub = distance_pub = None
 
     def stop(*_):
         nonlocal running
@@ -163,6 +173,7 @@ def main():
             node = rclpy.create_node('single_camera_owner')
             visible_pub = node.create_publisher(Bool, '/owner/visible', 1)
             error_pub = node.create_publisher(Float64, '/owner/steering_error', 1)
+            distance_pub = node.create_publisher(Float64, '/owner/distance', 1)
             visible_pub.publish(Bool(data=False))
         camera.AcquisitionFrameRateEnable.SetValue(True)
         camera.AcquisitionFrameRate.SetValue(10.0)
@@ -211,7 +222,7 @@ def main():
                                              device='cpu', verbose=False)[0]
                 cap_boxes = cap_prediction.boxes.xyxy.cpu().numpy()
             owner = owner_candidate(people, cap_boxes, noses)
-            green = red = error = None
+            green = red = error = distance = None
             if plane is not None:
                 green, red = robot_markers(robot_model, frame)
                 if owner is not None:
@@ -219,11 +230,15 @@ def main():
                     x1, _, x2, y2 = people[owner]
                     error = plane.steering_error(points, green, red, args.reverse_heading,
                                                  foot=((x1 + x2) / 2, y2))
+                    distance = plane.owner_distance(points, green, red,
+                                                    foot=((x1 + x2) / 2, y2))
             fresh = time.monotonic() - acquired < args.max_frame_age
             valid = error is not None and fresh and not paused
             if node:
                 if valid:
                     error_pub.publish(Float64(data=float(error)))
+                    if distance is not None:
+                        distance_pub.publish(Float64(data=distance))
                 visible_pub.publish(Bool(data=valid))
                 rclpy.spin_once(node, timeout_sec=0)
             canvas = prediction.plot(labels=False)

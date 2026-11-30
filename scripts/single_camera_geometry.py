@@ -1,4 +1,9 @@
-"""Four-point camera steering. Coordinates are normalized and never used as metres."""
+"""Four-point camera steering on the floor plane.
+
+With plane_width_m/plane_height_m measured (A->B and A->D), floor coordinates
+are metres and the steering error is a real bearing. Without them the
+rectangle maps to the unit square: a direction signal only.
+"""
 
 import json
 import math
@@ -28,7 +33,13 @@ class CameraPlane:
                 or not 4 <= self.distortion.size <= 14
                 or not np.isfinite(self.distortion).all()):
             raise ValueError('Invalid camera intrinsics')
-        destination = np.array([[0, 0], [1, 0], [1, 1], [0, 1]], dtype=np.float32)
+        width, height = data.get('plane_width_m'), data.get('plane_height_m')
+        self.metric = all(isinstance(v, (int, float)) and math.isfinite(v) and v > 0
+                          for v in (width, height))
+        if not self.metric:
+            width = height = 1.0
+        destination = np.array([[0, 0], [width, 0], [width, height], [0, height]],
+                               dtype=np.float32)
         self.homography = cv2.getPerspectiveTransform(self.corners, destination)
         self.inverse = np.linalg.inv(self.homography)
         self.maps = cv2.initUndistortRectifyMap(self.matrix, self.distortion, None,
@@ -56,16 +67,8 @@ class CameraPlane:
             return np.asarray(foot, dtype=float)
         return None
 
-    def steering_error(self, keypoints, green, red, reverse_heading=False, foot=None):
-        """Heading-line error toward the owner's feet; no metric distance estimate.
-
-        Uses one or both visible ankles; without any, `foot` (e.g. the bottom
-        centre of the person's box). Points outside the taped rectangle are
-        allowed: the homography extends beyond it, with lower accuracy.
-        A common planar projective transform preserves alignment. Its arbitrary
-        axis scales change angular magnitude, so this is a steering signal, not
-        a calibrated physical bearing. Verify left/right and forward on hardware.
-        """
+    def _floor_points(self, keypoints, green, red, foot=None):
+        """Owner floor point, robot centre (sticker midpoint) and green->red heading, or None."""
         if green is None or red is None:
             return None
         owner_pixel = self.foot_pixel(keypoints, foot)
@@ -77,9 +80,32 @@ class CameraPlane:
         floor = cv2.perspectiveTransform(pixels.reshape(1, 3, 2), self.homography)[0]
         if not np.isfinite(floor).all():
             return None
-        owner = floor[0]
-        robot = floor[1:].mean(axis=0)
-        heading = floor[2] - floor[1]
+        return floor[0], floor[1:].mean(axis=0), floor[2] - floor[1]
+
+    def owner_distance(self, keypoints, green, red, foot=None):
+        """Metres from the robot's sticker midpoint to the owner's feet; None if not metric."""
+        if not self.metric:
+            return None
+        points = self._floor_points(keypoints, green, red, foot)
+        if points is None:
+            return None
+        owner, robot, _ = points
+        return float(np.linalg.norm(owner - robot))
+
+    def steering_error(self, keypoints, green, red, reverse_heading=False, foot=None):
+        """Heading-line error toward the owner's feet (no distance estimate).
+
+        Uses one or both visible ankles; without any, `foot` (e.g. the bottom
+        centre of the person's box). Points outside the taped rectangle are
+        allowed: the homography extends beyond it, with lower accuracy.
+        With a metric plane (self.metric) this is a physical bearing. Without
+        it, the unit-square axis scales change the angular magnitude, so it is
+        a steering signal only. Verify left/right and forward on hardware.
+        """
+        points = self._floor_points(keypoints, green, red, foot)
+        if points is None:
+            return None
+        owner, robot, heading = points
         if reverse_heading:
             heading = -heading
         target = owner - robot
