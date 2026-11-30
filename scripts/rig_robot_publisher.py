@@ -1,12 +1,20 @@
 #!/usr/bin/env python3
-"""Stand-in copy of send_pos_2.py (Haichen's robot/toy detector + ROS publisher).
+"""Rig copy of send_pos_2.py (Haichen's robot/toy detector + ROS publisher).
 
 The detection itself is unchanged: OBB robot model, HSV green/red sticker masks, circular
-centroid scoring, ROI-click homography (BL -> BR -> TR -> TL, 3.60 x 2.25 m) and the
+centroid scoring, ROI-click homography (BL -> BR -> TR -> TL = physical A, B, C, D) and the
 green -> red heading.  Differences from the original:
 
+  0. Geometry (docs/RIG_BRIDGE.md): the clicks map onto the measured PLANE_WIDTH_M x
+     PLANE_HEIGHT_M in metres (one value shared with the human publisher and the bridge),
+     instead of a hardcoded 360 x 225 cm.
+  0a. Source: SOURCE=camera (Basler by CAMERA_SERIAL) or SOURCE=video (VIDEO_FILE replayed
+     in real time). At the end of a clip it keeps running and publishes nothing.
+     CORNERS_FILE reuses saved clicks. The calibration's recorded resolution must match
+     the frames (CALIB_MODE: see check_rig_assets.resolve_intrinsics).
+
   1. Paths come from the environment (ROBOT_MODEL, TOY_MODEL, CALIB_DIR), defaulting to
-     rig/assets/robot/.  Nothing is hardcoded to /home/haichen.
+     rig/assets/robot/.  No absolute path from the original machine remains.
   2. CAMERA_SERIAL selects the camera.  If it is unset the script only runs when exactly one
      camera is attached; it never guesses between several.
   3. A pose is published ONLY for a newly acquired frame in which the robot is detected AND
@@ -35,15 +43,17 @@ except ImportError:  # the pipeline logic is testable with fakes when these are 
     cv2 = np = None
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from rig_capture import RateMonitor, acquire, choose_device, env_int, require_file
+from rig_capture import (RateMonitor, env_int, load_corners, make_source, require_file,
+                         save_corners, source_settings)
+
+if np is not None:
+    import rig_plane
 
 REPO = Path(__file__).resolve().parents[1]
 ASSET_DIR = REPO / "rig" / "assets" / "robot"
 
 DISPLAY_W, DISPLAY_H = 640, 480
 MIN_MARKER_AREA = 5  # pixels
-# Real-world ROI in centimetres, same corners/order as the original: BL, BR, TR, TL.
-ROI_REAL_CM = [[0, 0], [360, 0], [360, 225], [0, 225]]
 MIN_PROCESS_HZ = 4.0  # half of the bridge's 0.5 s timeout margin
 
 
@@ -138,7 +148,7 @@ class RobotDetector:
                 box = cv2.boxPoints(((cx, cy), (w, h), -np.degrees(angle))).astype(np.int32)
                 cv2.drawContours(frame_display, [box], 0, (0, 255, 0), 2)
                 real = cv2.perspectiveTransform(np.array([[[cx, cy]]], dtype=np.float32), self.H)
-                robot_x, robot_y = real[0][0] / 100.0
+                robot_x, robot_y = real[0][0]  # metres (the homography maps to metres)
 
                 padding = 0.1
                 x_min = max(0, int(min(box[:, 0]) - padding * w))
@@ -220,8 +230,53 @@ def detect_toy(toy_model, frame_display, H):
                 real = cv2.perspectiveTransform(np.array([[[cx, cy]]], dtype=np.float32), H)
                 box = cv2.boxPoints(((cx, cy), (w, h), -np.degrees(angle))).astype(np.int32)
                 cv2.drawContours(frame_display, [box], 0, (0, 0, 255), 2)
-                return tuple(real[0][0] / 100.0)
+                return tuple(float(v) for v in real[0][0])
     return None
+
+
+def get_roi_points_saved(path, frame_display, meta):
+    """Load matching corners from CORNERS_FILE, or click them (and save if a path is set)."""
+    if path and Path(path).is_file():
+        points = load_corners(path, meta)
+        try:
+            rig_plane.check_corner_clicks("robot", points)
+        except ValueError as error:
+            raise RuntimeError(f"saved corners {path} are unusable: {error} "
+                               "Delete the file and click again.") from None
+        print(f"Corners loaded from {path}", flush=True)
+        return points
+    for attempt in range(3):
+        image = frame_display.copy()
+        cv2.putText(image, "Order: 1 bottom-left, 2 bottom-right, 3 top-right, 4 top-left",
+                    (10, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
+        points = get_roi_points(image)
+        if len(points) != 4:
+            raise RuntimeError("ROI selection aborted (need 4 points: BL, BR, TR, TL)")
+        try:
+            rig_plane.check_corner_clicks("robot", points)
+            break
+        except ValueError as error:
+            print(f"Corners refused ({attempt + 1}/3): {error}", flush=True)
+    else:
+        raise RuntimeError("no valid corner clicks; " + rig_plane.CLICK_HINT["robot"])
+    if path:
+        save_corners(path, points.tolist(), meta)
+        print(f"Corners saved to {path}", flush=True)
+    return points.tolist()
+
+
+def corners_meta(serial, width, height, plane):
+    return dict(camera="robot", serial=serial or "", frame_width=width, frame_height=height,
+                click_width=DISPLAY_W, click_height=DISPLAY_H, plane_width_m=plane[0],
+                plane_height_m=plane[1], order=rig_plane.CLICK_ORDER["robot"])
+
+
+def configure_camera(camera):
+    try:
+        camera.AcquisitionFrameRateEnable.SetValue(True)
+        camera.AcquisitionFrameRate.SetValue(10.0)
+    except Exception:
+        print("Could not set custom frame rate", flush=True)
 
 
 def main():
@@ -229,38 +284,26 @@ def main():
         raise RuntimeError("OpenCV and numpy are required to run the robot publisher")
     import rclpy
     from geometry_msgs.msg import Pose2D
-    from pypylon import pylon
     from ultralytics import YOLO
-    from check_rig_assets import load_calibration
+    from check_rig_assets import load_calibration, load_calibration_info, resolve_intrinsics
 
+    settings = source_settings()
+    plane = rig_plane.plane_from_env()
     model_path = require_file(os.environ.get("ROBOT_MODEL") or ASSET_DIR / "robot.pt", "ROBOT_MODEL")
     toy_path = os.environ.get("TOY_MODEL") or str(ASSET_DIR / "toy.pt")
     calib_dir = os.environ.get("CALIB_DIR") or str(ASSET_DIR)
     process_every = env_int("PROCESS_EVERY_N", 1)
     toy_every = env_int("TOY_EVERY_N", 4)
     camera_matrix, distortion = load_calibration(calib_dir)  # fatal if unusable
+    calib_info = load_calibration_info(calib_dir)
     robot_model = YOLO(model_path)
     toy_model = YOLO(toy_path) if Path(toy_path).is_file() else None
     print(f"Robot model: {model_path}\nToy model: {toy_path if toy_model else 'absent (toy skipped)'}"
-          f"\nCalibration: {calib_dir}", flush=True)
+          f"\nCalibration: {calib_dir}{' (PROVISIONAL)' if calib_info and calib_info.get('provisional') else ''}"
+          f"\nPlane: {plane[0]:.3f} x {plane[1]:.3f} m", flush=True)
 
-    factory = pylon.TlFactory.GetInstance()
-    device = choose_device(factory.EnumerateDevices(), os.environ.get("CAMERA_SERIAL"))
-    print(f"Robot camera serial: {device.GetSerialNumber()}", flush=True)
-    camera = pylon.InstantCamera(factory.CreateDevice(device))
-    camera.Open()
-    try:
-        camera.AcquisitionFrameRateEnable.SetValue(True)
-        camera.AcquisitionFrameRate.SetValue(10.0)
-    except Exception:
-        print("Could not set custom frame rate", flush=True)
-    camera.StartGrabbing(pylon.GrabStrategy_LatestImageOnly)
-    converter = pylon.ImageFormatConverter()
-    converter.OutputPixelFormat = pylon.PixelType_BGR8packed
-    converter.OutputBitAlignment = pylon.OutputBitAlignment_MsbAligned
-
-    def grab():
-        return acquire(camera, converter, pylon.TimeoutHandling_Return)
+    source = make_source(settings, os.environ.get("CAMERA_SERIAL"), configure_camera)
+    print(f"Robot source: {source.describe()}", flush=True)
 
     rclpy.init()
     node = rclpy.create_node("rig_robot_publisher")
@@ -275,29 +318,42 @@ def main():
     try:
         first = None
         for _ in range(100):
-            first = grab()
-            if first is not None:
+            first = source.read()
+            if first is not None or source.ended:
                 break
         if first is None:
-            raise RuntimeError("Robot camera delivered no frame")
+            raise RuntimeError(f"{source.describe()} delivered no frame")
+        height, width = first.shape[:2]
+        camera_matrix = resolve_intrinsics(camera_matrix, calib_info, width, height,
+                                           os.environ.get("CALIB_MODE") or "strict", source.roi_offset)
         first = cv2.undistort(first, camera_matrix, distortion)
-        roi_pixels = get_roi_points(cv2.resize(first, (DISPLAY_W, DISPLAY_H)))
-        if len(roi_pixels) != 4:
-            raise RuntimeError("ROI selection aborted (need 4 points: BL, BR, TR, TL)")
-        H, _ = cv2.findHomography(roi_pixels, np.array(ROI_REAL_CM, dtype=np.float32))
-        if H is None:
-            raise RuntimeError("Could not compute the ROI homography")
+        clicks = get_roi_points_saved(os.environ.get("CORNERS_FILE", ""),
+                                      cv2.resize(first, (DISPLAY_W, DISPLAY_H)),
+                                      corners_meta(source.serial, width, height, plane))
+        H = rig_plane.plane_homography("robot", clicks, *plane)
 
         detector = RobotDetector(robot_model, H, camera_matrix, distortion)
         process_monitor = RateMonitor("robot frames processed", min_hz=MIN_PROCESS_HZ)
         publish_monitor = RateMonitor("robot_position published")
-        pipeline = RobotPipeline(grab, detector.process_frame, publish, process_every,
+        pipeline = RobotPipeline(source.read, detector.process_frame, publish, process_every,
                                  process_monitor, publish_monitor)
+        source.rewind()
+        source.start(settings.t0)
+        if settings.t0 is not None:
+            print(f"Replay starts at shared T0 in {settings.t0 - time.time():.1f} s", flush=True)
         print("Running. q = quit, p = pause (c/Esc resumes).", flush=True)
-        while rclpy.ok() and camera.IsGrabbing():
+        end_shown = False
+        while rclpy.ok():
+            rclpy.spin_once(node, timeout_sec=0.0)
             status, overlay = pipeline.step()
             process_monitor.poll()
             publish_monitor.poll()
+            if status == "no_frame" and source.ended and not end_shown:
+                end_shown = True
+                print("END OF CLIP: publishing nothing; Ctrl+C or q to stop.", flush=True)
+                overlay = np.zeros((DISPLAY_H, DISPLAY_W, 3), np.uint8)
+                cv2.putText(overlay, "END OF CLIP - not publishing", (20, 40),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
             if status in ("lost", "published") and toy_model is not None \
                     and pipeline.processed % toy_every == 0:
                 toy = detect_toy(toy_model, overlay, detector.H)
@@ -318,11 +374,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        try:
-            camera.StopGrabbing()
-            camera.Close()
-        except Exception:
-            pass
+        source.close()
         cv2.destroyAllWindows()
         node.destroy_node()
         if rclpy.ok():

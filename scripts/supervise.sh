@@ -30,10 +30,13 @@ supervise_init() {
 }
 
 supervise_on_exit() {
-  local status=$?
-  shutdown_all
+  # No `local` here: when the EXIT trap runs after a signal handler's `exit`, bash may
+  # report "local: can only be used in a function", and with `set -e` that would skip
+  # shutdown_all and leave the children running.
+  SUP_EXIT_STATUS=$?
+  shutdown_all || true
   if ((${#SUP_TEMP_FILES[@]})); then rm -f -- "${SUP_TEMP_FILES[@]}"; fi
-  return "$status"
+  return "$SUP_EXIT_STATUS"
 }
 
 register_temp_file() {

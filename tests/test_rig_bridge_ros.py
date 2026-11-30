@@ -100,12 +100,12 @@ class RigBridgeReplayTests(unittest.TestCase):
     def test_scripted_track_produces_forward_and_left_turn_commands(self):
         # Robot advances 0.2 m while owner stays ahead, then turns +90 degrees.
         for x in (0.3, 0.5):
-            self.replay(0.3, owner=(2.5, 1.05, 0.0), robot=(x, 1.125, 0.0))
+            self.replay(0.3, owner=(2.5, 1.125, 0.0), robot=(x, 1.125, 0.0))
             self.assert_tracking()
             self.assertAlmostEqual(self.positions[-1][1], 2.5-x)
             self.assertAlmostEqual(self.positions[-1][2], 0.0)
             self.assertGreater(self.commands[-1][1], 0.0)
-        self.replay(0.3, owner=(2.5, 1.05, 0.0), robot=(0.5, 1.125, math.pi/2))
+        self.replay(0.3, owner=(2.5, 1.125, 0.0), robot=(0.5, 1.125, math.pi/2))
         self.assertLess(self.commands[-1][2], 0.0)  # Owner is now on the robot's right.
         self.replay(0.3, owner=(0.5, 0.0, 0.0), robot=(0.5, 0.0, 0.0))
         self.assert_tracking()
@@ -116,7 +116,7 @@ class RigBridgeReplayTests(unittest.TestCase):
     def test_loss_of_either_publisher_stops_and_fresh_data_recovers(self):
         for missing in ("owner", "robot"):
             with self.subTest(missing=missing):
-                owner, robot = (2.5, 1.05, 0.0), (0.5, 1.125, 0.0)
+                owner, robot = (2.5, 1.125, 0.0), (0.5, 1.125, 0.0)
                 self.replay(0.3, owner, robot)
                 self.assert_tracking()
                 cutoff = time.monotonic()
@@ -132,10 +132,10 @@ class RigBridgeReplayTests(unittest.TestCase):
                 self.assertGreater(self.commands[-1][1], 0.0)
 
     def test_invalid_samples_invalidate_previous_targets_without_waiting_for_timeout(self):
-        owner, robot = (2.5, 1.05, 0.0), (0.5, 1.125, 0.0)
-        for bad_owner, bad_robot in (((math.nan, 1.05, 0.0), robot),
+        owner, robot = (2.5, 1.125, 0.0), (0.5, 1.125, 0.0)
+        for bad_owner, bad_robot in (((math.nan, 1.125, 0.0), robot),
                                      (owner, (0.5, 1.125, math.inf)),
-                                     ((100.0, 1.05, 0.0), robot),
+                                     ((100.0, 1.125, 0.0), robot),
                                      (owner, (-100.0, 1.125, 0.0))):
             with self.subTest(owner=bad_owner, robot=bad_robot):
                 self.replay(0.3, owner, robot)

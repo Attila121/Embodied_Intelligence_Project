@@ -38,19 +38,18 @@ python3 scripts/rig_bridge.py --ros-args --params-file config/rig_bridge.yaml
 
 With real cameras, use the one-command local dry run described in
 [rig/README.md](../rig/README.md): `bash scripts/run_rig.sh`. It validates the
-models, calibration and two distinct camera serials, then starts
+models, calibration and camera serials (or clips), then starts
 `scripts/rig_human_publisher.py`, `scripts/rig_robot_publisher.py` and the launch
-above under one supervisor. The two publishers are rig copies of Haichen's
-`new_with_pub_previous.py` and `send_pos_2.py` (originals untouched); each opens
-only the camera named by its own serial and never guesses between cameras.
+above under one supervisor. Each publisher's source can be `camera`, `video` or
+`disabled`. The two publishers are rig copies of Haichen's
+`cap_pose_publisher_stable_identity.py` and `send_pos_2.py` (originals untouched).
+Each opens only the camera named by its own serial and never guesses between cameras.
 
-The bridge itself needs only the ROS messages. The rig needs the correct per-camera
-intrinsics, distortion arrays and models: cap `best.pt`, robot `robot_test.pt`, toy
-`best (4).pt` (optional) and both cameras' `*.npy` files. Those assets are not
-provided by this change; copy them into `rig/assets/` as described in
-[rig/assets/README.md](../rig/assets/README.md). There is no YOLO-World substitute in
-the rig publisher: the real cap model is required, and it
-must be evaluated on the actual rig.
+The bridge itself needs only the ROS messages. The models and calibration the rig
+needs are committed under `rig/assets/` with SHA-256 hashes
+([rig/assets/README.md](../rig/assets/README.md)). The robot camera's calibration is
+provisional. There is no YOLO-World substitute: the real cap model is required, and
+it must still be evaluated on the actual rig.
 
 For simulated observations, use the simulation's domain/network settings. For
 real camera observations use the agreed hardware domain, network and wall-time
@@ -60,10 +59,12 @@ compatible middleware/network settings.
 
 ## Calibrate one physical rectangle
 
-Measure width W and height H and enter `plane_width_m` / `plane_height_m` in
-`config/rig_bridge.yaml`. The defaults 3.60 x 2.25 m are placeholders until
-measured. These are dimensions of the same floor rectangle, not separate fields
-for each camera.
+Measure width W and height H and enter them once, as `RIG_PLANE_WIDTH_M` and
+`RIG_PLANE_HEIGHT_M` in `rig/rig.env`. `run_rig.sh` passes the same values to both
+publishers (`PLANE_WIDTH_M` / `PLANE_HEIGHT_M`) and to the bridge (`plane_width_m` /
+`plane_height_m`, overriding `config/rig_bridge.yaml`). The defaults 3.60 x 2.25 m
+are placeholders until measured. They are the dimensions of one floor rectangle,
+not separate fields for each camera.
 
 Name its physical corners using the common room frame:
 
@@ -78,20 +79,38 @@ Record A/B/C/D with a room sketch or floor labels before clicking. Each camera
 must assign these same physical corners to the same world axes, regardless of
 where they appear in its image. Image top-left alone is not a corner identity.
 
-| Publisher | Click physical corners | Existing coordinate system |
+| Publisher | Click physical corners | Native coordinate system |
 | --- | --- | --- |
-| Human (`rig_human_publisher.py`) | D, C, A, B (its TL, TR, BL, BR prompts) | origin D, x right, y down; 3.60 x 2.10 |
-| Robot (`rig_robot_publisher.py`) | A, B, C, D (its BL, BR, TR, TL prompts) | origin A, x right, y up; 3.60 x 2.25 |
+| Human (`rig_human_publisher.py`) | D, C, A, B (its TL, TR, BL, BR prompts) | origin D, x right, y down; W x H metres |
+| Robot (`rig_robot_publisher.py`) | A, B, C, D (its BL, BR, TR, TL prompts) | origin A, x right, y up; W x H metres |
 
-Keep the publisher homography constants unchanged when using this bridge's
-conversion. If those constants change, update the bridge's source dimensions
-as well. A flipped/permuted set of corners cannot be repaired by changing W/H.
+### Coordinate contract (applied once)
 
-The bridge maps robot x/y by W/3.60 and H/2.25, and human x/y by
-`x_room = x*W/3.60`, `y_room = H - y*H/2.10`. Direction vectors undergo the same
-axis scaling before `atan2`; human y is also reflected. This matters for
-diagonal headings when the two scale factors differ. Human heading is validated
-and converted but does not affect following.
+1. **Publishers** map their clicks onto the same W x H (`scripts/rig_plane.py`). They
+   apply **no offset** and reject nothing for being outside the rectangle. Only
+   non-finite values are dropped.
+   - The human publisher sends `x = y = 9999` when there is no current owner
+     observation.
+   - The robot publisher sends nothing when it has no observation.
+2. **Bridge** (`scripts/rig_geometry.py`):
+   - robot: `(x, y, theta)` unchanged
+   - human: `x_room = x + human_offset_x_m`, `y_room = H - y + human_offset_y_m`,
+     `theta_room = -theta`
+3. **One field check**, in the bridge: the result must lie inside W x H, extended by
+   `field_margin_m`. `9999` fails it, so the owner is invalidated immediately.
+
+`human_offset_*_m` (rig.env `RIG_HUMAN_OFFSET_X_M` / `_Y_M`, default 0) is the only
+correction. Haichen's publisher subtracted 0.20 m from both coordinates in its own frame,
+then dropped anything outside the plane, which lost a 20 cm band along two edges. Whether
+any correction is real is decided by measurement at marked floor points
+([CLASS_TEST.md](CLASS_TEST.md)). If one is, it is applied here, once, in room
+coordinates.
+
+A flipped or permuted set of corners cannot be repaired by any parameter; click again.
+`tests/test_rig_contract.py` checks the whole chain with a synthetic oblique camera for
+each publisher: pixels, clicks, publisher values, bridge, room frame and robot-relative
+position. Human heading is validated and converted but does not affect following.
+That test found and fixed Haichen's human heading, which pointed backwards.
 
 Drive the robot forward under the supervisor's established controller and
 compare its displacement with the reported green-to-red direction. Set

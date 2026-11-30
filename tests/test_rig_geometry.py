@@ -12,26 +12,38 @@ from rig_geometry import RigGeometry, RigState, owner_in_robot
 class RigGeometryTests(unittest.TestCase):
     def test_human_corners_match_robot_room_corners(self):
         geometry = RigGeometry()
-        # Physical A=BL, B=BR, C=TR, D=TL in the common room frame.
-        for human, room in (((0, 2.10), (0, 0)), ((3.60, 2.10), (3.60, 0)),
+        # Physical A=BL, B=BR, C=TR, D=TL; the human camera's native origin is D, y down.
+        for human, room in (((0, 2.25), (0, 0)), ((3.60, 2.25), (3.60, 0)),
                             ((3.60, 0), (3.60, 2.25)), ((0, 0), (0, 2.25))):
             self.assertEqual(geometry.human_to_room((*human, 0))[:2], room)
 
-    def test_measured_room_size_rescales_both_publishers(self):
+    def test_same_measured_rectangle_means_no_rescaling(self):
+        """Both publishers map onto the measured W x H; the bridge never rescales."""
         geometry = RigGeometry(plane_width_m=7.2, plane_height_m=4.5)
-        self.assertEqual(geometry.robot_to_room((1.8, 1.125, 0))[:2], (3.6, 2.25))
-        self.assertEqual(geometry.human_to_room((1.8, 1.05, 0))[:2], (3.6, 2.25))
+        self.assertEqual(geometry.robot_to_room((1.8, 1.125, 0.7)), (1.8, 1.125, 0.7))
+        self.assertEqual(geometry.human_to_room((1.8, 1.0, 0))[:2], (1.8, 3.5))
 
-    def test_robot_diagonal_heading_changes_with_unequal_axis_scales(self):
-        geometry = RigGeometry(plane_width_m=7.2)
-        self.assertAlmostEqual(geometry.robot_to_room((1, 1, math.pi/4))[2],
-                               math.atan2(1, 2))
-
-    def test_human_heading_is_reflected_and_rescaled(self):
+    def test_human_heading_is_reflected(self):
         geometry = RigGeometry()
         self.assertAlmostEqual(geometry.human_to_room((1, 1, math.pi/2))[2], -math.pi/2)
-        self.assertAlmostEqual(geometry.human_to_room((1, 1, math.pi/4))[2],
-                               math.atan2(-2.25/2.10, 1))
+        self.assertAlmostEqual(geometry.human_to_room((1, 1, math.pi/4))[2], -math.pi/4)
+        self.assertAlmostEqual(geometry.human_to_room((1, 1, 0.0))[2], 0.0)
+
+    def test_measured_human_offset_is_applied_once_in_room_frame(self):
+        geometry = RigGeometry(human_offset_x_m=-0.2, human_offset_y_m=0.2)
+        x, y, _ = geometry.human_to_room((1.0, 1.0, 0))
+        self.assertAlmostEqual(x, 0.8)
+        self.assertAlmostEqual(y, 1.45)
+        self.assertEqual(geometry.robot_to_room((1.0, 1.0, 0)), (1.0, 1.0, 0))
+
+    def test_detection_near_an_edge_is_kept(self):
+        """Haichen's publisher dropped everything within 0.20 m of two edges; now kept."""
+        geometry = RigGeometry()
+        for human in ((0.05, 1.0), (1.0, 0.05), (3.55, 2.20)):
+            self.assertIsNotNone(geometry.human_to_room((*human, 0)), human)
+
+    def test_sentinel_9999_is_rejected(self):
+        self.assertIsNone(RigGeometry().human_to_room((9999.0, 9999.0, 0.0)))
 
     def test_relative_coordinates_for_rotated_robot(self):
         for yaw, owner, expected in ((0, (3, 1), (2, 0)),
@@ -83,11 +95,11 @@ class RigStateTests(unittest.TestCase):
 
     def ready(self):
         self.assertTrue(self.state.receive_robot((0.5, 1.125, 0)))
-        self.assertTrue(self.state.receive_owner((2.5, 1.05, 0)))
+        self.assertTrue(self.state.receive_owner((2.5, 1.125, 0)))
 
     def test_both_inputs_are_required(self):
         self.assertIsNone(self.state.relative_position())
-        self.state.receive_owner((2.5, 1.05, 0))
+        self.state.receive_owner((2.5, 1.125, 0))
         self.assertIsNone(self.state.relative_position())
         self.state.receive_robot((0.5, 1.125, 0))
         self.assertEqual(self.state.relative_position(), (2.0, 0.0))
@@ -101,7 +113,7 @@ class RigStateTests(unittest.TestCase):
     def test_robot_timeout_while_owner_continues(self):
         self.ready()
         self.now += 0.5
-        self.state.receive_owner((2.5, 1.05, 0))
+        self.state.receive_owner((2.5, 1.125, 0))
         self.assertIsNone(self.state.relative_position())
 
     def test_timer_reads_do_not_refresh_input_age(self):
@@ -131,7 +143,7 @@ class RigStateTests(unittest.TestCase):
         self.state = RigState(owner_timeout=0.3, robot_timeout=0.8, clock=lambda: self.now)
         self.ready()
         self.now += 0.4
-        self.state.receive_owner((2.5, 1.05, 0))
+        self.state.receive_owner((2.5, 1.125, 0))
         self.assertEqual(self.state.relative_position(), (2.0, 0.0))
 
     def test_invalid_timeouts_are_rejected(self):

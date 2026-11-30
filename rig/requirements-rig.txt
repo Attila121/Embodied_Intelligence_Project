@@ -1,0 +1,21 @@
+# Python packages for the rig publishers, the recorder and the model smoke test.
+# rclpy and geometry_msgs come from ROS 2 Humble (source /opt/ros/humble/setup.bash), so
+# create the venv with --system-site-packages:
+#
+#   python3 -m venv --system-site-packages ~/rig-venv
+#   ~/rig-venv/bin/pip install -r rig/requirements-rig.txt
+#   echo "RIG_PYTHON=$HOME/rig-venv/bin/python" >> rig/rig.env
+#
+# Versions below are the set the tracked models were verified with on 2026-11-20
+# (tests/test_rig_models_smoke.py: all four checkpoints load, run, and the robot
+# detector finds the robot on a real frame). That run used Windows, Python 3.12 and CPU
+# torch. Not yet verified in the Ubuntu 22.04 / Python 3.10 / ROS Humble environment;
+# re-run the smoke test there and update this note.
+ultralytics==8.3.0
+torch==2.5.1          # CPU build is enough: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torchvision==0.20.1
+opencv-python==4.10.0.84
+numpy==1.26.4         # < 2 keeps ROS Humble's numpy-based packages working
+# Basler cameras (camera sources and rig_record.py only; not needed for video replay).
+# Also install the pylon runtime/udev rules from Basler if USB cameras are not found.
+pypylon
